@@ -1,7 +1,7 @@
 ﻿{
 	"id": "BilingualSearch",
 	"display_name": "Bilingual Search",
-	"version": "0.0.0",
+	"version": "0.1.0",
 	"primary_dlls": ["0Harmony.dll", "BilingualSearch.dll" ],
 	"min_game_version": "0.8.5",
 	"non_locking_dll_load": true,
