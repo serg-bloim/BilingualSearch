@@ -14,7 +14,6 @@ public sealed class BilingualSearch : IMod
 {
     public const string HARMONY_PATCH_CATEGORY = "BilingualSearch";
     private readonly Harmony harm = new("BilingualSearch");
-    public static IGameConsole console;
     
     // Mod constructor will be called on mod loading.
     public BilingualSearch(ModManifest manifest) : base()
@@ -50,7 +49,7 @@ public sealed class BilingualSearch : IMod
 
     public void Initialize(DependencyResolver resolver, bool gameWasLoaded)
     {
-        console = resolver.Resolve<IGameConsole>();
+        Utils.console = resolver.Resolve<IGameConsole>();
     }
 
     public void MigrateJsonConfig(VersionSlim savedVersion, Dict<string, object> savedValues)
@@ -64,5 +63,15 @@ public sealed class BilingualSearch : IMod
 
     public void Dispose()
     {
+    }
+}
+
+public class Utils
+{
+    public static IGameConsole console;
+
+    public static void SetPrivateProperty(object obj, string propertyName, object upd)
+    {
+        Traverse.Create(obj).Field($"<{propertyName}>k__BackingField").SetValue(upd);
     }
 }
