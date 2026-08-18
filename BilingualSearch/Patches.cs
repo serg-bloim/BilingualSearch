@@ -1,132 +1,100 @@
-﻿using System;
-using System.Globalization;
+﻿using System.Collections.Generic;
 using System.Reflection;
+using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
 using HarmonyLib;
-using Mafi;
+using Mafi.Core.Entities;
 using Mafi.Core.Products;
-using Mafi.Core.Prototypes;
-using Mafi.Core.Research;
 using Mafi.Core.UnlockingTree;
-using Mafi.Core.Utils;
 using Mafi.Localization;
+using Mafi.Unity.Ui.Hud.Search;
 using Mafi.Unity.Ui.Library;
 
 namespace BilingualSearch;
 
 class Patches
 {
-    public static string CreateBilingualSearchString(LocStr str)
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static string JoinBilingualStrings(string str1, string str2) => str1 + " " + str2;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static string CreateBilingualSearchString(LocStr str)
     {
-        return str.TranslatedString.ToLower(LocalizationManager.CurrentCultureInfo)
-               + LocalizationManager.GetUsEnStringFor(str).ToLower(EN_US);
-    }
-
-    private static CultureInfo EN_US = CultureInfo.CreateSpecificCulture(LocalizationManager.EN_US_CULTURE_INFO_ID);
-
-    [HarmonyPatchCategory(BilingualSearch.HARMONY_PATCH_CATEGORY)]
-    [HarmonyPatch(typeof(ProtoPickerPopup<ProductProto>), "matches")]
-    public class ProtoPickerPopup_matches
-    {
-        static bool Prefix(ProductProto proto, string[] query, out bool __result)
-        {
-            try
-            {
-                var locStr = proto.Strings.Name;
-                string lower = CreateBilingualSearchString(locStr);
-
-                foreach (string str in query)
-                {
-                    if (!lower.Contains(str))
-                    {
-                        __result = false;
-                        return false;
-                    }
-                }
-
-                __result = true;
-                return false;
-            }
-            catch (Exception e)
-            {
-                Log.Exception(e, "BilingualSearch Patches:ProtoPickerPopup_matches:Prefix failed");
-            }
-
-            __result = false;
-            return true;
-        }
+        return JoinBilingualStrings(str.TranslatedString, LocalizationManager.GetUsEnStringFor(str));
     }
 
     [HarmonyPatchCategory(BilingualSearch.HARMONY_PATCH_CATEGORY)]
     [HarmonyPatch]
-    public class ResearchNodeUi_Matches
+    public class Patch_TranslatedString
     {
-        public static MethodBase TargetMethod()
+        static IEnumerable<MethodBase> TargetMethods()
         {
-            var method = AccessTools.Method(AccessTools.TypeByName("Mafi.Unity.Ui.Research.ResearchWindow+ResearchNodeUi"), "Matches");
-            Log.Info($"Qwerty: {method}");
-            return method;
+            foreach (var innerType in AccessTools.InnerTypes(typeof(GlobalSearchTask)))
+            {
+                Utils.Log($"GlobalSearchTask.{innerType.Name} : {innerType}");
+            }
+
+            List<MethodBase> lst =
+            [
+                AccessTools.Method(typeof(ProtoPickerPopup<ProductProto>), "matches"),
+                AccessTools.Method(typeof(ProtoUnlock), "MatchesSearchQuery"),
+                AccessTools.Method(AccessTools.TypeByName("Mafi.Unity.Ui.Research.ResearchWindow+ResearchNodeUi"), "Matches"),
+                AccessTools.Method(typeof(GlobalSearchTask), "search").GetAsyncMethod(),
+            ];
+            foreach (var method in lst)
+            {
+                Utils.Log("Altering a method: " + method);
+            }
+
+            return lst;
         }
 
-        static bool Prefix(object __instance, string[] query, ref bool __result)
+        static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
         {
-            try
-            {
-                var node = Traverse.Create(__instance).Property<ResearchNode>("Node").Value;
-                if (UiSearchUtils.Matches(CreateBilingualSearchString(node.Proto.Strings.Name), query))
-                {
-                    __result = true;
-                    return false;
-                }
+            var codeMatcher = new CodeMatcher(instructions, generator);
 
-                foreach (IUnlockNodeUnit unit in node.Units)
-                {
-                    if (!unit.HideInUI && unit.MatchesSearchQuery(query))
-                    {
-                        __result = true;
-                        return false;
-                    }
-                }
-
-                __result = false;
-                return false;
-            }
-            catch (Exception e)
-            {
-                Log.Exception(e, "BilingualSearch Patches:ResearchNodeUi_Matches:Prefix failed");
-            }
-
-            __result = false;
-            return true;
+            codeMatcher.MatchStartForward(
+                    CodeMatch.LoadsField(AccessTools.Field(typeof(LocStr), nameof(LocStr.TranslatedString)))
+                )
+                .ThrowIfInvalid("Could not find call to " + nameof(LocStr.TranslatedString))
+                .RemoveInstruction()
+                .InsertAndAdvance(
+                    CodeInstruction.Call((LocStr locStr) => CreateBilingualSearchString(locStr))
+                );
+            return codeMatcher.Instructions();
         }
     }
 
     [HarmonyPatchCategory(BilingualSearch.HARMONY_PATCH_CATEGORY)]
-    [HarmonyPatch(typeof(ProtoUnlock), "MatchesSearchQuery")]
-    public class ProtoUnlock_MatchesSearchQuery
+    [HarmonyPatch(typeof(GlobalSearchTask), "nameOrProtoMatch")]
+    public class GlobalSearchTask_nameOrProtoMatch
     {
-        static bool Prefix(ProtoUnlock __instance, string[] query, ref bool __result)
+        static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, ILGenerator generator)
         {
-            try
-            {
-                foreach (IProto unlockedProto in __instance.UnlockedProtos)
-                {
-                    if (UiSearchUtils.Matches(CreateBilingualSearchString(unlockedProto.Strings.Name), query))
-                    {
-                        __result = true;
-                        return false;
-                    }
-                }
+            var codeMatcher = new CodeMatcher(instructions, generator);
 
-                __result = false;
-                return false;
-            }
-            catch (Exception e)
+            var DefaultTitleGetter = AccessTools.PropertyGetter(typeof(IObjectWithTitle), nameof(IObjectWithTitle.DefaultTitle));
+            codeMatcher.MatchStartForward(
+                    CodeMatch.Calls(DefaultTitleGetter)
+                )
+                .ThrowIfInvalid("Could not find call to " + DefaultTitleGetter)
+                .RemoveInstruction()
+                .InsertAndAdvance(
+                    CodeInstruction.Call((IObjectWithTitle objectWithTitle) => GetBilingualDefaultTitle(objectWithTitle))
+                );
+
+            return codeMatcher.Instructions();
+        }
+
+        static LocStrFormatted GetBilingualDefaultTitle(IObjectWithTitle objectWithTitle)
+        {
+            if (objectWithTitle is IEntity entity)
             {
-                Log.Exception(e, "BilingualSearch Patches:ProtoUnlock_MatchesSearchQuery:Prefix failed");
+                var bilingualDefaultTitle = JoinBilingualStrings(entity.DefaultTitle.Value, LocalizationManager.GetUsEnStringFor(entity.Prototype.Strings.Name));
+                return new LocStrFormatted(bilingualDefaultTitle);
             }
 
-            __result = false;
-            return true;
+            return objectWithTitle.DefaultTitle;
         }
     }
 }
