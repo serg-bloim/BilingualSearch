@@ -18,8 +18,10 @@ class Patches
     static string JoinBilingualStrings(string str1, string str2) => str1 + " " + str2;
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    static string CreateBilingualSearchString(LocStr str)
+    static string CreateBilingualSearchString(ref LocStr str)
     {
+        // LocStr is a struct and TranslatedString is now an instance property getter,
+        // so the original call receives the struct by address (managed pointer).
         return JoinBilingualStrings(str.TranslatedString, LocalizationManager.GetUsEnStringFor(str));
     }
 
@@ -53,13 +55,14 @@ class Patches
         {
             var codeMatcher = new CodeMatcher(instructions, generator);
 
+            var translatedStringGetter = AccessTools.PropertyGetter(typeof(LocStr), nameof(LocStr.TranslatedString));
             codeMatcher.MatchStartForward(
-                    CodeMatch.LoadsField(AccessTools.Field(typeof(LocStr), nameof(LocStr.TranslatedString)))
+                    CodeMatch.Calls(translatedStringGetter)
                 )
                 .ThrowIfInvalid("Could not find call to " + nameof(LocStr.TranslatedString))
                 .RemoveInstruction()
                 .InsertAndAdvance(
-                    CodeInstruction.Call((LocStr locStr) => CreateBilingualSearchString(locStr))
+                    new CodeInstruction(OpCodes.Call, AccessTools.Method(typeof(Patches), nameof(CreateBilingualSearchString)))
                 );
             return codeMatcher.Instructions();
         }
